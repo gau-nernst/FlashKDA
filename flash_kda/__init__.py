@@ -1,5 +1,16 @@
 import torch
-from flash_kda_C import fwd as _fwd_raw, get_workspace_size
+
+import flash_kda._C
+
+
+def get_workspace_size(T_total, H, N=1):
+    chunk = 16
+    d = 128
+
+    # Upper bound: each of N sequences adds at most 1 extra tile vs floor division
+    total_tiles = (T_total + chunk - 1) // chunk + N
+    per_tile_bytes = 3 * chunk * d * 2 + d * 4 + 2 * chunk * chunk * 2
+    return H * total_tiles * per_tile_bytes
 
 
 def fwd(q, k, v, g, beta, scale, out, A_log, dt_bias, lower_bound, initial_state=None, final_state=None, cu_seqlens=None):
@@ -36,6 +47,6 @@ def fwd(q, k, v, g, beta, scale, out, A_log, dt_bias, lower_bound, initial_state
     N = cu_seqlens.numel() - 1 if cu_seqlens is not None else B
 
     workspace = torch.empty(get_workspace_size(T_total, H, N), dtype=torch.uint8, device=q.device)
-
-    _fwd_raw(q, k, v, g, beta, float(scale), out, workspace, A_log, dt_bias, lower_bound,
-             initial_state=initial_state, final_state=final_state, cu_seqlens=cu_seqlens)
+    torch.ops.flash_kda.fwd(
+        q, k, v, g, beta, float(scale), out, workspace, A_log, dt_bias, float(lower_bound),
+        initial_state, final_state, cu_seqlens)
